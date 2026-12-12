@@ -1,46 +1,50 @@
 // Stash 面板脚本：当前出口 IP
 // 用途：显示当前代理出口的 IP 和所在地，确认代理在工作、走的是哪个地区的节点。
-// 数据来源：ip-api.com（免费、无需 key，HTTP，每分钟限 45 次；
-//   之前用的 ipinfo.io 免费版对共享出口 IP 限流很严，请求会挂起导致面板显示“超时”，
-//   所以换成 ip-api.com）
+// 数据来源（按顺序尝试，哪个通就用哪个）：
+//   1. ipwho.is（HTTPS，免费、无需 key，返回 IP + 城市/地区/国家）
+//   2. ip-api.com（HTTP，免费、无需 key，每分钟限 45 次，作备用）
+// 之前 ipinfo.io 对共享出口 IP 限流导致请求挂起、面板显示“超时”；
+// ip-api.com 是 HTTP，iOS 会拦明文请求导致“获取失败”；所以主用 HTTPS 的 ipwho.is。
 // 在 Stash 配置里配合 tiles: 与 script-providers: 使用，见下方注释。
 
-$httpClient.get('http://ip-api.com/json/', function (error, response, data) {
-  if (error) {
-    $done({
-      title: '当前出口 IP',
-      content: '获取失败',
-      icon: 'exclamationmark.triangle.fill',
-      backgroundColor: '#8E8E93'
-    })
-    return
-  }
+function showResult(ip, loc) {
+  $done({
+    title: '当前出口 IP',
+    content: ip + (loc ? ' · ' + loc : ''),
+    icon: 'network',
+    backgroundColor: '#007AFF'
+  })
+}
+
+function showFail() {
+  $done({
+    title: '当前出口 IP',
+    content: '获取失败',
+    icon: 'exclamationmark.triangle.fill',
+    backgroundColor: '#8E8E93'
+  })
+}
+
+function tryIpApi() {
+  $httpClient.get('http://ip-api.com/json/', function (error, response, data) {
+    if (error) { showFail(); return }
+    try {
+      var info = JSON.parse(data)
+      if (info.status !== 'success') { showFail(); return }
+      var loc = [info.city, info.regionName, info.country].filter(function (x) { return !!x }).join(' ')
+      showResult(info.query, loc)
+    } catch (e) { showFail() }
+  })
+}
+
+$httpClient.get('https://ipwho.is/', function (error, response, data) {
+  if (error) { tryIpApi(); return }
   try {
     var info = JSON.parse(data)
-    if (info.status !== 'success') {
-      $done({
-        title: '当前出口 IP',
-        content: '获取失败',
-        icon: 'exclamationmark.triangle.fill',
-        backgroundColor: '#8E8E93'
-      })
-      return
-    }
-    var loc = [info.city, info.regionName, info.country].filter(function (x) { return !!x }).join(' ')
-    $done({
-      title: '当前出口 IP',
-      content: info.query + (loc ? ' · ' + loc : ''),
-      icon: 'network',
-      backgroundColor: '#007AFF'
-    })
-  } catch (e) {
-    $done({
-      title: '当前出口 IP',
-      content: '获取失败',
-      icon: 'exclamationmark.triangle.fill',
-      backgroundColor: '#8E8E93'
-    })
-  }
+    if (!info.success) { tryIpApi(); return }
+    var loc = [info.city, info.region, info.country].filter(function (x) { return !!x }).join(' ')
+    showResult(info.ip, loc)
+  } catch (e) { tryIpApi() }
 })
 
 /*
